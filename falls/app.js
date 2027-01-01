@@ -1,3 +1,4 @@
+import { tile, T, curve } from './smooth.js';
 import { W, H, LOW, CELL, toGrid, cls, depthAt, bearing, metres, lookAhead } from './core.js';
 const $ = i => document.getElementById(i), v = $('v'), x = v.getContext('2d'), FT = 3.28084, HOUR = 36e5;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('falls.' + k)) ?? d; } catch { return d; } }, set(k, a) { try { localStorage.setItem('falls.' + k, JSON.stringify(a)); } catch { } } };
@@ -60,7 +61,7 @@ function paint() {
       const c = D[i]; if (!c) { if (D[i - 1] || D[i + 1] || D[i - W] || D[i + W]) q[i] = INK; continue; }
       let z = c === 1 ? u[G[i]] : t[c]; if (z === C[5] && (i % W + (i / W | 0)) % 12 > 4) z = WHITE; q[i] = z;
     }
-    ox.putImageData(im, 0, 0);
+    ox.putImageData(im, 0, 0); tiles.clear();
   }
   status(); showTip(); draw();
 }
@@ -68,13 +69,13 @@ function paint() {
 const RW = 1725, RH = 2225, RX = -600, RY = -1200, UNMAPPED = '#c9dbda'; // relief cells are 20 m
 let relief = null, land = null;
 const BAND = ['#f7f2ec', '#f2eae1', '#ece2d6', '#e5d9ca', '#decfbd'], SHADE = ['#e9e1d8', '#e3d9cd', '#dcd0c1', '#d5c7b5', '#cebda8'];
-function shapes(list, closed) { // groups lines into tiles, so only those on screen are drawn
+function shapes(list, closed, u = 2) { // groups lines into tiles, so only those on screen are drawn
   const tiles = new Map();
   for (const a of list) {
-    let X = a[0], Y = a[1], x0 = X, x1 = X, y0 = Y, y1 = Y; const k = (X / 500 | 0) + ',' + (Y / 500 | 0);
+    let X = a[0], Y = a[1], x0 = X, x1 = X, y0 = Y, y1 = Y; const k = (X / u / 250 | 0) + ',' + (Y / u / 250 | 0);
     let g = tiles.get(k); if (!g) tiles.set(k, g = { p: new Path2D(), b: [1e9, 1e9, -1e9, -1e9] });
-    g.p.moveTo(X / 2, Y / 2); for (let i = 2; i < a.length; i += 2) { X += a[i]; Y += a[i + 1]; g.p.lineTo(X / 2, Y / 2); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
-    if (closed) g.p.closePath(); const b = g.b; b[0] = Math.min(b[0], x0 / 2); b[1] = Math.min(b[1], y0 / 2); b[2] = Math.max(b[2], x1 / 2); b[3] = Math.max(b[3], y1 / 2);
+    g.p.moveTo(X / u, Y / u); for (let i = 2; i < a.length; i += 2) { X += a[i]; Y += a[i + 1]; g.p.lineTo(X / u, Y / u); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+    if (closed) g.p.closePath(); const b = g.b; b[0] = Math.min(b[0], x0 / u); b[1] = Math.min(b[1], y0 / u); b[2] = Math.max(b[2], x1 / u); b[3] = Math.max(b[3], y1 / u);
   }
   return [...tiles.values()];
 }
@@ -82,8 +83,28 @@ async function loadLand() {
   const [a, j] = await Promise.all([unzip('relief.bin').then(r => r.arrayBuffer()), unzip('land.bin').then(r => r.json())]);
   const b = new Uint8Array(a), c = document.createElement('canvas'); c.width = RW; c.height = RH; const g = c.getContext('2d'), im = g.createImageData(RW, RH), q = new Uint32Array(im.data.buffer), L = [...BAND, ...SHADE].map(hex);
   for (let i = 0; i < q.length; i++) q[i] = L[b[i]]; g.putImageData(im, 0, 0); relief = c;
-  land = { water: shapes(j.water, true), streams: shapes(j.streams), local: shapes(j.roads.local), mid: shapes(j.roads.mid), major: shapes(j.roads.major), labels: [[2122, 1842, 'Falls Dam', 0], [1290, 680, 'Beaverdam (not mapped)', 0], ...j.labels.sort((m, n) => m[3] - n[3])] };
+  land = { ramps: j.ramps, water: shapes(j.water, true, 4), streams: shapes(j.streams), local: shapes(j.roads.local), mid: shapes(j.roads.mid), major: shapes(j.roads.major), labels: [[2122, 1842, 'Falls Dam', 0], [1290, 680, 'Beaverdam (not mapped)', 0], ...j.labels.sort((m, n) => m[3] - n[3])] };
   draw();
+}
+// ---------- smooth outlines, made as they come on screen ----------
+const tiles = new Map(), LAYER = [7, 6, 4, 3, 2, 1].map(c => COL[c]); let hatch = null;
+const stripes = () => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 16, 16); g.strokeStyle = '#33545c'; g.lineWidth = 5; for (const a of [-16, 0, 16]) { g.beginPath(); g.moveTo(a - 4, 20); g.lineTo(a + 20, -4); g.stroke(); } return x.createPattern(c, 'repeat'); };
+function drawDepths(x0, y0, x1, y1) {
+  if (!D) return; if (s < 1.2) { x.imageSmoothingEnabled = true; x.drawImage(o, 0, 0); return; }
+  hatch ||= stripes(); hatch.setTransform(new DOMMatrix().scale(1 / s / 2)); const t0 = performance.now(); let more = false; x.lineJoin = 'round';
+  for (let ty = Math.max(0, y0 / T | 0); ty * T < Math.min(y1, H); ty++) for (let tx = Math.max(0, x0 / T | 0); tx * T < Math.min(x1, W); tx++) {
+    const k = ty * 100 + tx; let t = tiles.get(k);
+    if (t === undefined) {
+      if (performance.now() - t0 > 24) { more = true; const w = Math.min(T, W - tx * T), h = Math.min(T, H - ty * T); x.drawImage(o, tx * T, ty * T, w, h, tx * T, ty * T, w, h); continue; }
+      const r = tile(classAt, tx, ty), P = a => a.length ? curve(new Path2D(), a) : null; t = r && { water: P(r.water), unknown: P(r.unknown), depth: r.depth.map(P) };
+      if (tiles.size > 400) tiles.delete(tiles.keys().next().value); tiles.set(k, t);
+    }
+    if (!t?.water) continue; const k2 = devicePixelRatio || 1, px = (n, off) => Math.round(k2 * (n * T * s + off)); // whole pixels, so tiles meet without a seam
+    x.save(); const M = x.getTransform(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(px(tx, tX), px(ty, tY), px(tx + 1, tX) - px(tx, tX), px(ty + 1, tY) - px(ty, tY)); x.clip(); x.setTransform(M); x.save(); x.clip(t.water, 'evenodd'); x.fillStyle = COL[8]; x.fillRect(tx * T - 1, ty * T - 1, T + 2, T + 2);
+    t.depth.forEach((p, i) => { if (i === 4 && t.unknown) { x.fillStyle = hatch; x.fill(t.unknown, 'evenodd'); } if (p) { x.fillStyle = LAYER[i]; x.fill(p, 'evenodd'); } });
+    x.restore(); x.strokeStyle = '#12333c'; x.lineWidth = Math.min(2.5, 1 + s / 4) / s; x.stroke(t.water); x.restore();
+  }
+  if (more) setTimeout(draw);
 }
 // ---------- saved data, on this phone only ----------
 const db = new Promise((ok, no) => { const r = indexedDB.open('falls', 1); r.onupgradeneeded = () => { r.result.createObjectStore('track', { autoIncrement: true }); r.result.createObjectStore('notes', { autoIncrement: true }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -151,7 +172,7 @@ function start() {
 function stop() { navigator.geolocation.clearWatch(watch); watch = null; fix = last = heading = saved = null; lock?.release?.(); $('go').textContent = 'Start'; setFollow(false); warn(null); say('Falls Lake', 'Tap Start to use your location.'); status(); draw(); }
 const getLevelIfOld = () => { if (level.src === 'usgs' && Date.now() - level.at > HOUR && Date.now() - tried > HOUR / 4) getLevel(); };
 // ---------- map ----------
-let s = 1, tX = 0, tY = 0, pin = null, raf = 0;
+let s = 1, tX = 0, tY = 0, pin = null, ramp = null, raf = 0;
 const SHOW = [0, 0, .12, .45, 1.3]; // smallest zoom for: key places, highways, towns, creeks, local roads
 function draw() {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
@@ -162,12 +183,17 @@ function draw() {
     x.imageSmoothingEnabled = true; if (relief) x.drawImage(relief, RX, RY, RW * 2, RH * 2);
     x.lineJoin = x.lineCap = 'round';
     if (land) { x.fillStyle = UNMAPPED; for (const g of land.water) if (seen(g)) x.fill(g.p, 'evenodd'); if (s > .3) line(land.streams, UNMAPPED, 2); }
-    x.imageSmoothingEnabled = s < 2; x.drawImage(o, 0, 0);
+    drawDepths(x0, y0, x1, y1);
     if (land) { const z = Math.min(1.6, Math.max(.6, s)); if (s > .4) line(land.local, '#b5a595', 1.1 * z); line(land.mid, '#fff', 3.6 * z); line(land.major, '#fff', 5 * z); line(land.mid, '#6b8086', 1.7 * z); line(land.major, '#33545c', 2.8 * z); }
     x.lineCap = 'butt'; x.setTransform(k, 0, 0, k, 0, 0);
     const P = g => [g[0] * s + tX, g[1] * s + tY];
     if (trail.length > 1) { x.beginPath(); trail.forEach((g, i) => i ? x.lineTo(...P(g)) : x.moveTo(...P(g))); x.lineWidth = 5; x.strokeStyle = '#fff'; x.stroke(); x.lineWidth = 2; x.strokeStyle = '#12333c'; x.stroke(); }
     x.lineJoin = 'round'; const taken = [];
+    if (s > .14) for (const [a, b, t] of land?.ramps ?? []) { // a white boat on a dark disc
+      const [X, Y] = P([a, b]), q = s > .6 ? 13 : 9; x.beginPath(); x.arc(X, Y, q, 0, 7); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#0e4a5a'; x.fill();
+      const u = q / 13; x.beginPath(); x.moveTo(X - 8 * u, Y + u); x.lineTo(X + 8 * u, Y + u); x.lineTo(X + 5 * u, Y + 6 * u); x.lineTo(X - 5 * u, Y + 6 * u); x.closePath(); x.moveTo(X - u, Y - u); x.lineTo(X - u, Y - 8 * u); x.lineTo(X + 6 * u, Y - u); x.closePath(); x.fillStyle = '#fff'; x.fill(); taken.push([X - q - 2, Y - q - 2, X + q + 2, Y + q + 2]);
+      if (s > .3) { x.font = '700 15px "Familjen Grotesk",system-ui,sans-serif'; const w = x.measureText(t).width; const l = X + q + 6 + w > v.clientWidth - 4 ? X - q - 6 - w : X + q + 6; x.lineWidth = 4; x.strokeStyle = '#fff'; x.strokeText(t, l, Y + 5); x.fillStyle = '#12333c'; x.fillText(t, l, Y + 5); taken.push([l - 4, Y - 11, l + w + 4, Y + 11]); }
+    }
     for (const [a, b, t, r] of land?.labels ?? []) {
       if (s < SHOW[r]) continue; let [X, Y] = P([a, b]); if (X < -80 || Y < -10 || X > v.clientWidth + 80 || Y > v.clientHeight + 10) continue;
       x.font = (r < 2 ? '700 ' : '500 ') + (r < 3 ? 15 : 14) + 'px "Familjen Grotesk",system-ui,sans-serif'; const w = x.measureText(t).width;
@@ -188,7 +214,7 @@ const centre = () => { if (!fix) return; tX = v.clientWidth / 2 - fix.g[0] * s; 
 function setFollow(f) { follow = f; $('follow').setAttribute('aria-pressed', f); if (f) { centre(); draw(); } }
 function fit() { const w = v.clientWidth, h = v.clientHeight; s = Math.min(w / W, h / H); tX = (w - W * s) / 2; tY = (h - H * s) / 2; draw(); }
 function zoom(f, a, b) { const n = Math.min(12, Math.max(.1, s * f)); tX = a - (a - tX) * n / s; tY = b - (b - tY) * n / s; s = n; if (follow) centre(); draw(); }
-function showTip() { const t = $('tip'); t.hidden = !pin || !D; if (t.hidden) return; const [a, b] = words(here(pin)), e = document.createElement('b'); e.textContent = a; t.replaceChildren(e, b); }
+function showTip() { const t = $('tip'); t.hidden = !pin || !D; if (t.hidden) return; const [a, b] = ramp ? ramp.slice(2) : words(here(pin)), e = document.createElement('b'); e.textContent = a; t.replaceChildren(e, b); }
 let sized = false; new ResizeObserver(() => { const k = devicePixelRatio || 1; v.width = v.clientWidth * k; v.height = v.clientHeight * k; if (!sized && v.clientWidth) { sized = true; fit(); } else { if (follow) centre(); draw(); } }).observe($('m'));
 const ps = new Map(); let mv = 0; const pos = e => { const b = v.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
 v.onpointerdown = e => { v.setPointerCapture(e.pointerId); if (!ps.size) mv = 0; ps.set(e.pointerId, pos(e)); };
@@ -198,7 +224,7 @@ v.onpointermove = e => {
   else { const q = [...ps].find(z => z[0] !== e.pointerId)[1]; mv = 99; zoom(Math.hypot(b[0] - q[0], b[1] - q[1]) / Math.max(1, Math.hypot(a[0] - q[0], a[1] - q[1])), (b[0] + q[0]) / 2, (b[1] + q[1]) / 2); }
   ps.set(e.pointerId, b); draw();
 };
-v.onpointerup = e => { const b = pos(e); ps.delete(e.pointerId); if (!ps.size && mv < 8) { const g = [(b[0] - tX) / s, (b[1] - tY) / s]; pin = pin && metres(pin, g) * s / CELL < 20 ? null : g; showTip(); draw(); } };
+v.onpointerup = e => { const b = pos(e); ps.delete(e.pointerId); if (!ps.size && mv < 8) { const g = [(b[0] - tX) / s, (b[1] - tY) / s]; ramp = s > .14 && land?.ramps.find(r => metres(r, g) * s / CELL < 24) || null; pin = pin && metres(pin, g) * s / CELL < 20 ? null : ramp ? ramp.slice(0, 2) : g; showTip(); draw(); } };
 v.onpointercancel = e => ps.delete(e.pointerId);
 v.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015), ...pos(e)); }, { passive: false });
 $('in').onclick = () => zoom(1.5, v.clientWidth / 2, v.clientHeight / 2); $('out').onclick = () => zoom(1 / 1.5, v.clientWidth / 2, v.clientHeight / 2);
