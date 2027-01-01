@@ -4,7 +4,7 @@ Water level, feet above or below full pool, and water temperature for North Caro
 
 **Live page:** https://coughline.github.io/nc-lakes/
 
-It is one file, `docs/index.html`, with no build step. GitHub Pages serves the `docs` folder. To add a lake, add a line to `LAKES` in that file.
+It is one file, `index.html`, with no build step. GitHub Pages serves it from the top of the `main` branch. To add a lake, add a line to `LAKES` in that file.
 
 ## Data
 
