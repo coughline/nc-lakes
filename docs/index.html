@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<title>NC lake conditions</title>
+<meta name="description" content="Water level and water temperature for North Carolina lakes.">
+<meta name="theme-color" content="#0e4a5a">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;700&display=swap">
+<style>
+/* Colors and type from the Terrain style guide, shared with the portfolio site. It has one light look. */
+:root{color-scheme:light;--deep:#0e4a5a;--ink:#12333c;--soft:#33545c;--mist:#7fbdb4;--sand:#efd595;--rust:#a4523a;--snow:#f4ece6;--line:#d9cfc6}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.4 'Familjen Grotesk',system-ui,sans-serif}
+header{background:var(--deep);color:#fff}
+header svg{display:block;width:100%;height:44px}
+.in{max-width:680px;margin:auto;padding:20px}
+header .in{padding-block:28px 12px}
+h1{margin:0;font-size:36px;line-height:1.04;letter-spacing:-.02em}
+main.in{padding-top:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:16px 0;border-bottom:1px solid var(--line);text-align:right;vertical-align:baseline}
+th:first-child{text-align:left;padding-right:12px}
+thead th{padding:4px 0 8px;font-size:15px;font-weight:400;color:var(--soft)}
+th+th,td{padding-left:20px}
+tbody th{font-size:20px;font-weight:700;line-height:1.2}
+td{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+td small{font-size:16px;font-weight:400;color:var(--soft)}
+.when{display:block;margin-top:4px;font-size:15px;font-weight:400;color:var(--soft)}
+.pool{display:block;font-size:16px}
+.below,.old,#msg{color:var(--rust)}
+.above{color:var(--deep)}
+#msg:empty{display:none}
+footer{background:var(--snow);font-size:15px;color:var(--soft)}
+a{color:inherit;text-underline-offset:4px}
+a:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+@media(max-width:420px){.in{padding-inline:16px}th+th,td{padding-left:12px}th:first-child{padding-right:0}tbody th{font-size:18px}td{font-size:24px}td small{font-size:15px}.pool{font-size:15px}}
+</style>
+</head>
+<body>
+<header><div class="in"><h1>NC lake conditions</h1></div>
+<svg viewBox="0 0 1200 44" preserveAspectRatio="none" aria-hidden="true"><path fill="#7fbdb4" d="M0 18C200 2 380 4 600 16S1000 26 1200 8V44H0Z"/><path fill="#efd595" d="M0 28C220 14 420 18 640 26S1020 32 1200 20V44H0Z"/><path fill="#fff" d="M0 38C240 26 460 30 680 36S1040 40 1200 32V44H0Z"/></svg></header>
+<main class="in">
+<p id="msg" role="status"></p>
+<table>
+<thead><tr><th scope="col">Lake</th><th scope="col">Water level</th><th scope="col">Water temp</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</main>
+<footer><div class="in">Level is feet above sea level, not depth. Full pool, from the Army Corps: Falls 251.5, Jordan 216, Kerr 300, W. Kerr Scott 1,030. Hyco’s 410.5 is from a lake guide. Kerr is run higher or lower than 300 by season. A dash means no current reading; most of these lakes have no temperature sensor. Live from <a href="https://waterdata.usgs.gov/">USGS</a>, provisional.</div></footer>
+<script>
+{
+// level: the USGS code for that lake's height above sea level.
+// full: top of the normal (conservation) pool in feet, same NGVD29 datum as 62614, from the Army Corps water control plans
+// and the Wilmington District's weekly report.
+// Hyco is a Duke Energy lake; its figure is the normal level given by lakelubbers.com, not an official source. Lakes without an official figure leave it out.
+const LAKES = [
+  { name: 'Falls Lake', id: '02087182', level: '62614', full: 251.5 },
+  { name: 'Jordan Lake', id: '02098197', level: '62614', full: 216 },
+  { name: 'Kerr Lake', id: '02079490', level: '62614', full: 300 },
+  { name: 'W. Kerr Scott Reservoir', id: '02111391', level: '62614', full: 1030 },
+  { name: 'Hyco Lake', id: '02077280', level: '62614', full: 410.5 },
+  { name: 'Lake Mattamuskeet', id: '0208458893', level: '62615' },
+];
+const TEMP = '00010', HOUR = 36e5, OLD = 6 * HOUR, GONE = 7 * 24 * HOUR;
+const ids = LAKES.map(l => l.id), codes = [TEMP, '62614', '62615'];
+
+// Each source returns { 'site|code': { value, time } }, newest reading only.
+function collect(list) {
+  const out = {};
+  for (const [site, code, raw, when] of list) {
+    const value = Number(raw), time = Date.parse(when), key = site + '|' + code;
+    if (raw === null || raw === '' || !isFinite(value) || value <= -9999 || !time) continue;
+    if (Date.now() - time > GONE) continue;
+    if (!out[key] || time > out[key].time) out[key] = { value, time };
+  }
+  return out;
+}
+async function json(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function oldApi() {
+  const d = await json('https://waterservices.usgs.gov/nwis/iv/?format=json&sites=' + ids + '&parameterCd=' + codes);
+  return collect(d.value.timeSeries.flatMap(t => t.values.flatMap(v => v.value.map(x =>
+    [t.sourceInfo.siteCode[0].value, t.variable.variableCode[0].value, x.value, x.dateTime]))));
+}
+async function newApi() {
+  const d = await json('https://api.waterdata.usgs.gov/ogcapi/v1/collections/latest-continuous/items?f=json&skipGeometry=true&limit=100'
+    + '&parameter_code=' + codes + '&monitoring_location_id=' + ids.map(i => 'USGS-' + i));
+  return collect(d.features.map(({ properties: p }) =>
+    [p.monitoring_location_id.replace('USGS-', ''), p.parameter_code, p.value, p.time]));
+}
+// USGS is retiring waterservices (oldApi) in early 2027. It is only a backup, and can be deleted after that.
+const SOURCES = [newApi, oldApi];
+
+const fmt = (t, o) => new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', ...o });
+function when(t) {
+  const day = { month: 'short', day: 'numeric' }, clock = fmt(t, { hour: 'numeric', minute: '2-digit' });
+  return fmt(t, day) === fmt(Date.now(), day) ? clock : fmt(t, day) + ', ' + clock;
+}
+function cell(reading, text, unit) {
+  const td = document.createElement('td');
+  if (!reading) { td.textContent = '–'; return td; }
+  const s = document.createElement('small');
+  s.textContent = unit;
+  td.append(text, s);
+  return td;
+}
+// 1.5 ft below full, in tenths of a foot like the level itself
+function pool(level, full) {
+  const s = document.createElement('span'), d = Math.round(level.value * 10) / 10 - full, n = Math.abs(d).toFixed(1);
+  s.className = 'pool ' + (n === '0.0' ? '' : d < 0 ? 'below' : 'above');
+  s.textContent = n === '0.0' ? 'At full pool' : n + ' ft ' + (d < 0 ? 'below' : 'above') + ' full';
+  return s;
+}
+function draw(data) {
+  document.getElementById('rows').replaceChildren(...LAKES.map(l => {
+    const lv = data[l.id + '|' + l.level], tp = data[l.id + '|' + TEMP];
+    const tr = document.createElement('tr'), th = document.createElement('th');
+    th.scope = 'row';
+    th.append(l.name);
+    const times = [lv, tp].filter(Boolean).map(r => r.time);
+    if (times.length) {
+      const t = Math.min(...times), s = document.createElement('span'), old = Date.now() - t > OLD;
+      s.className = old ? 'when old' : 'when';
+      s.textContent = (old ? 'Old reading: ' : '') + when(t);
+      th.append(s);
+    }
+    const level = cell(lv, lv && lv.value.toFixed(1), ' ft');
+    if (lv && l.full) level.append(pool(lv, l.full));
+    tr.append(th, level,
+      cell(tp, tp && String(Math.round(tp.value * 9 / 5 + 32)), ' °F'));
+    return tr;
+  }));
+}
+let last = 0;
+async function load() {
+  const msg = document.getElementById('msg');
+  if (!last) msg.textContent = 'Loading…';
+  let answered = false;
+  for (const source of SOURCES) {
+    try {
+      const data = await source();
+      answered = true;
+      if (!Object.keys(data).length) continue;
+      draw(data); last = Date.now(); msg.textContent = '';
+      return;
+    } catch (e) { if (/^HTTP/.test(e.message)) answered = true; console.warn(source.name, e); }
+  }
+  msg.textContent = last ? 'Could not refresh. These are earlier readings.' : answered ? 'USGS has no readings right now. Try again in a few minutes.'
+    : 'Could not reach USGS. Check your connection. If this is a preview inside an app, open the page in your web browser instead.';
+}
+draw({});
+load();
+setInterval(() => { if (!document.hidden) load(); }, HOUR / 4);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - last > HOUR / 4) load(); });
+}
+</script>
+</body>
+</html>
