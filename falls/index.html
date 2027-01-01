@@ -7,6 +7,7 @@
 <div id="warn" role="alert" hidden></div>
 <main id="m"><canvas id="v" aria-label="Depth map of Falls Lake"></canvas>
 <div id="z"><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="follow" aria-pressed="false">Me</button></div>
+<details id="leg" open><summary>Legend</summary><div class="k" id="key"></div></details>
 <div id="tip" aria-live="polite" hidden></div></main>
 <nav><button id="go" class="main">Start</button><button id="log">Log depth</button><button id="mark">Mark hazard</button><button id="more">More</button></nav>
 <dialog id="dlog"><form method="dialog"><h2>Log a depth</h2><p id="lhint"></p><label for="ft">Your depth reader says, in feet</label><input id="ft" type="number" inputmode="decimal" min="0" max="70" step="0.1" required><div class="row"><button value="ok" class="main">Save</button><button value="no" formnovalidate>Cancel</button></div></form></dialog>
@@ -14,7 +15,6 @@
 <label for="lv">Lake level <b id="lt"></b></label><input id="lv" type="range" min="241" max="256" step="0.1"><p id="lsrc"></p><button type="button" id="live">Get today’s level</button>
 <label for="dr">Your draft <b id="dt"></b></label><input id="dr" type="range" min="1" max="5" step="0.25">
 <label class="ck"><input type="checkbox" id="snd"> Sound and vibration</label><label class="ck"><input type="checkbox" id="trk"> Record my track</label>
-<h3>Colors</h3><div class="k" id="key"></div>
 <h3>Your data</h3><p id="cnt"></p><div class="row"><button type="button" id="exp">Save a copy</button><button type="button" id="del">Delete all</button></div><p>Tracks, depths and hazards stay on this phone. Nothing is uploaded.</p>
 <h3>How far to trust this</h3><p>First draft, not for navigation. Water down to about 6 ft below full is mapped from 66 satellite images and can be off by a foot or more. Deeper water is a rough estimate from USGS maps made before the lake was filled, and can be off by 10 ft or more. Stumps, debris and recent silt are not shown. Beaverdam Lake is not mapped. No warning does not mean the water is clear.</p><p>Contains modified Copernicus Sentinel data 2017–2026. Lake levels from USGS, provisional. Land, roads, streams and names from USGS and the US Census Bureau. Ramps from the NC Wildlife Resources Commission and other public listings, checked against satellite images. Two ramps for campers only aren’t shown. Depth edges are smoothed for looks, always in favor of the shallower side.</p>
 <div class="row"><button value="ok" class="main">Done</button></div></form></dialog>

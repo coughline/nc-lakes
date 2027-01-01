@@ -52,7 +52,7 @@ function paint() {
   $('lv').value = l; $('lt').textContent = l.toFixed(1) + ' ft'; $('dr').value = draft; $('dt').textContent = draft + ' ft (' + draft * 12 + ' in)'; $('lsrc').textContent = levelNote();
   const stale = level.src === 'usgs' && Date.now() - level.at > 24 * HOUR;
   $('lev').textContent = 'Lake ' + l.toFixed(1) + ' ft' + (level.src === 'you' ? ', set by you' : stale ? ', from ' + day(level.at) : '');
-  const key = [['Water, not mapped', 9], ['Over 30 ft', 8], ['20 to 30 ft', 7], ['10 to 20 ft', 6], [draft + 2 + ' to 10 ft', 4], [draft + ' to ' + (draft + 2) + ' ft', 3], ['Under ' + draft + ' ft', 2], ['Above water', 1], ['Depth unknown', 5]];
+  const key = [['Above water', 1], ['Under ' + draft + ' ft, too shallow', 2], [draft + ' to ' + (draft + 2) + ' ft, take care', 3], [draft + 2 + ' to 10 ft', 4], ['10 to 20 ft', 6], ['20 to 30 ft', 7], ['Over 30 ft', 8], ['Depth unknown', 5], ['Water, not mapped', 9]];
   $('key').replaceChildren(...key.map(([t, c]) => { const s = document.createElement('span'); s.textContent = t; s.style.setProperty('--c', c === 9 ? UNMAPPED : c === 5 ? 'repeating-linear-gradient(135deg,#33545c 0 2px,#fff 2px 5px)' : COL[c]); return s; }));
   if (D) {
     const t = new Uint32Array(256), u = new Uint32Array(256), im = ox.createImageData(W, H), q = new Uint32Array(im.data.buffer);
@@ -167,9 +167,9 @@ function start() {
   if (!navigator.geolocation) return say('No location', 'This browser can’t share your position.');
   audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); navigator.storage?.persist?.();
   watch = navigator.geolocation.watchPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
-  follow = true; if (s < 1.5) { s = 1.5; } $('go').textContent = 'Stop'; $('follow').setAttribute('aria-pressed', true); awake(); status(); getLevelIfOld();
+  $('leg').open = false; follow = true; if (s < 1.5) { s = 1.5; } $('go').textContent = 'Stop'; $('follow').setAttribute('aria-pressed', true); awake(); status(); getLevelIfOld();
 }
-function stop() { navigator.geolocation.clearWatch(watch); watch = null; fix = last = heading = saved = null; lock?.release?.(); $('go').textContent = 'Start'; setFollow(false); warn(null); say('Falls Lake', 'Tap Start to use your location.'); status(); draw(); }
+function stop() { navigator.geolocation.clearWatch(watch); watch = null; $('leg').open = store.get('legend', true); fix = last = heading = saved = null; lock?.release?.(); $('go').textContent = 'Start'; setFollow(false); warn(null); say('Falls Lake', 'Tap Start to use your location.'); status(); draw(); }
 const getLevelIfOld = () => { if (level.src === 'usgs' && Date.now() - level.at > HOUR && Date.now() - tried > HOUR / 4) getLevel(); };
 // ---------- map ----------
 let s = 1, tX = 0, tY = 0, pin = null, ramp = null, raf = 0;
@@ -240,6 +240,7 @@ let fl = 0; function flash(t) { const e = $('tip'); e.hidden = false; e.textCont
 $('more').onclick = () => { $('dmore').showModal(); count().catch(() => { }); };
 $('lv').oninput = () => { level = { ft: +$('lv').value, at: Date.now(), src: 'you' }; store.set('level', level); paint(); };
 $('dr').oninput = () => { draft = +$('dr').value; store.set('draft', draft); paint(); };
+$('leg').open = store.get('legend', true); $('leg').ontoggle = () => { if (watch == null) store.set('legend', $('leg').open); }; // folds by itself under way, so it never hides the boat
 $('live').onclick = () => getLevel(true);
 $('snd').checked = sound; $('trk').checked = track; $('snd').onchange = e => store.set('sound', sound = e.target.checked); $('trk').onchange = e => store.set('track', track = e.target.checked);
 $('exp').onclick = async () => {
