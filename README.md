@@ -18,4 +18,4 @@ It is one file, `index.html`, with no build step. GitHub Pages serves it from th
 
 It shows your position on a Falls Lake depth map, adjusts depths to today's lake level, warns before shallow water, and works with no signal. It is a first draft and not for navigation. Tracks and notes stay on the phone.
 
-After changing any file in `falls/`, raise the version number at the top of `falls/sw.js`, or phones keep the old copy. Depths come from Copernicus Sentinel-2 images (2017–2026) and USGS topographic maps (1967–1993). The font is Familjen Grotesk, under the license in `falls/font-license.txt`.
+After changing any file in `falls/`, raise the version number at the top of `falls/sw.js`, or phones keep the old copy. Depths come from Copernicus Sentinel-2 images (2017–2026) and USGS topographic maps (1967–1993). Land, roads, streams and names come from USGS and the US Census Bureau. The font is Familjen Grotesk, under the license in `falls/font-license.txt`.

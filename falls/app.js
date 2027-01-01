@@ -37,13 +37,13 @@ function levelNote() {
 let D = null, G = null;
 const o = document.createElement('canvas'); o.width = W; o.height = H; const ox = o.getContext('2d');
 const hex = h => (255 << 24 | parseInt(h.slice(5, 7), 16) << 16 | parseInt(h.slice(3, 5), 16) << 8 | parseInt(h.slice(1, 3), 16)) >>> 0;
-const COL = ['#ffffff', '#f4ece6', '#a4523a', '#e2ab62', '#d3ddb0', '#33545c', '#7fbdb4', '#2f8491', '#0e4a5a'], C = COL.map(hex), INK = hex('#12333c'), WHITE = hex('#ffffff');
+const COL = ['#ffffff', '#ffffff', '#a4523a', '#e2ab62', '#d3ddb0', '#33545c', '#7fbdb4', '#2f8491', '#0e4a5a'], C = COL.map(hex), INK = hex('#12333c'), WHITE = hex('#ffffff');
 const at = (X, Y) => { X |= 0; Y |= 0; return X < 0 || Y < 0 || X >= W || Y >= H ? -1 : Y * W + X; };
 const classAt = (X, Y) => { const i = at(X, Y); return i < 0 ? 0 : cls(D[i], G[i], lvl(), draft); };
 const here = p => { const i = at(p[0], p[1]); return i < 0 ? { kind: 'none' } : depthAt(D[i], G[i], lvl()); };
+const unzip = async f => { const r = await fetch(f); if (!r.ok) throw new Error(f + ' ' + r.status); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))); };
 async function load() {
-  const r = await fetch('depth.bin'); if (!r.ok) throw new Error('depth file ' + r.status);
-  const b = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const b = new Uint8Array(await (await unzip('depth.bin')).arrayBuffer());
   if (b.length !== 2 * W * H) throw new Error('depth file size'); D = b.subarray(0, W * H); G = b.subarray(W * H); paint();
 }
 function paint() {
@@ -51,8 +51,8 @@ function paint() {
   $('lv').value = l; $('lt').textContent = l.toFixed(1) + ' ft'; $('dr').value = draft; $('dt').textContent = draft + ' ft (' + draft * 12 + ' in)'; $('lsrc').textContent = levelNote();
   const stale = level.src === 'usgs' && Date.now() - level.at > 24 * HOUR;
   $('lev').textContent = 'Lake ' + l.toFixed(1) + ' ft' + (level.src === 'you' ? ', set by you' : stale ? ', from ' + day(level.at) : '');
-  const key = [['Over 30 ft', 8], ['20 to 30 ft', 7], ['10 to 20 ft', 6], [draft + 2 + ' to 10 ft', 4], [draft + ' to ' + (draft + 2) + ' ft', 3], ['Under ' + draft + ' ft', 2], ['Above water', 1], ['Depth unknown', 5]];
-  $('key').replaceChildren(...key.map(([t, c]) => { const s = document.createElement('span'); s.textContent = t; s.style.setProperty('--c', c === 5 ? 'repeating-linear-gradient(135deg,#33545c 0 2px,#fff 2px 5px)' : COL[c]); return s; }));
+  const key = [['Water, not mapped', 9], ['Over 30 ft', 8], ['20 to 30 ft', 7], ['10 to 20 ft', 6], [draft + 2 + ' to 10 ft', 4], [draft + ' to ' + (draft + 2) + ' ft', 3], ['Under ' + draft + ' ft', 2], ['Above water', 1], ['Depth unknown', 5]];
+  $('key').replaceChildren(...key.map(([t, c]) => { const s = document.createElement('span'); s.textContent = t; s.style.setProperty('--c', c === 9 ? UNMAPPED : c === 5 ? 'repeating-linear-gradient(135deg,#33545c 0 2px,#fff 2px 5px)' : COL[c]); return s; }));
   if (D) {
     const t = new Uint32Array(256), u = new Uint32Array(256), im = ox.createImageData(W, H), q = new Uint32Array(im.data.buffer);
     for (let i = 0; i < 256; i++) { t[i] = C[cls(i, 0, l, draft)]; u[i] = C[cls(1, i, l, draft)]; }
@@ -63,6 +63,27 @@ function paint() {
     ox.putImageData(im, 0, 0);
   }
   status(); showTip(); draw();
+}
+// ---------- land, for context ----------
+const RW = 1725, RH = 2225, RX = -600, RY = -1200, UNMAPPED = '#c9dbda'; // relief cells are 20 m
+let relief = null, land = null;
+const BAND = ['#f7f2ec', '#f2eae1', '#ece2d6', '#e5d9ca', '#decfbd'], SHADE = ['#e9e1d8', '#e3d9cd', '#dcd0c1', '#d5c7b5', '#cebda8'];
+function shapes(list, closed) { // groups lines into tiles, so only those on screen are drawn
+  const tiles = new Map();
+  for (const a of list) {
+    let X = a[0], Y = a[1], x0 = X, x1 = X, y0 = Y, y1 = Y; const k = (X / 500 | 0) + ',' + (Y / 500 | 0);
+    let g = tiles.get(k); if (!g) tiles.set(k, g = { p: new Path2D(), b: [1e9, 1e9, -1e9, -1e9] });
+    g.p.moveTo(X / 2, Y / 2); for (let i = 2; i < a.length; i += 2) { X += a[i]; Y += a[i + 1]; g.p.lineTo(X / 2, Y / 2); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+    if (closed) g.p.closePath(); const b = g.b; b[0] = Math.min(b[0], x0 / 2); b[1] = Math.min(b[1], y0 / 2); b[2] = Math.max(b[2], x1 / 2); b[3] = Math.max(b[3], y1 / 2);
+  }
+  return [...tiles.values()];
+}
+async function loadLand() {
+  const [a, j] = await Promise.all([unzip('relief.bin').then(r => r.arrayBuffer()), unzip('land.bin').then(r => r.json())]);
+  const b = new Uint8Array(a), c = document.createElement('canvas'); c.width = RW; c.height = RH; const g = c.getContext('2d'), im = g.createImageData(RW, RH), q = new Uint32Array(im.data.buffer), L = [...BAND, ...SHADE].map(hex);
+  for (let i = 0; i < q.length; i++) q[i] = L[b[i]]; g.putImageData(im, 0, 0); relief = c;
+  land = { water: shapes(j.water, true), streams: shapes(j.streams), local: shapes(j.roads.local), mid: shapes(j.roads.mid), major: shapes(j.roads.major), labels: [[2122, 1842, 'Falls Dam', 0], [1290, 680, 'Beaverdam (not mapped)', 0], ...j.labels.sort((m, n) => m[3] - n[3])] };
+  draw();
 }
 // ---------- saved data, on this phone only ----------
 const db = new Promise((ok, no) => { const r = indexedDB.open('falls', 1); r.onupgradeneeded = () => { r.result.createObjectStore('track', { autoIncrement: true }); r.result.createObjectStore('notes', { autoIncrement: true }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -131,15 +152,29 @@ function stop() { navigator.geolocation.clearWatch(watch); watch = null; fix = l
 const getLevelIfOld = () => { if (level.src === 'usgs' && Date.now() - level.at > HOUR && Date.now() - tried > HOUR / 4) getLevel(); };
 // ---------- map ----------
 let s = 1, tX = 0, tY = 0, pin = null, raf = 0;
-const labs = [[2122, 1842, 'Falls Dam'], [1675, 1432, 'Hwy 98'], [1290, 680, 'Beaverdam (not mapped)'], [320, 470, 'I-85']];
+const SHOW = [0, 0, .12, .45, 1.3]; // smallest zoom for: key places, highways, towns, creeks, local roads
 function draw() {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
     const k = devicePixelRatio || 1; x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, v.clientWidth, v.clientHeight);
-    x.setTransform(k * s, 0, 0, k * s, k * tX, k * tY); x.imageSmoothingEnabled = s < 2; x.drawImage(o, 0, 0); x.setTransform(k, 0, 0, k, 0, 0);
+    x.setTransform(k * s, 0, 0, k * s, k * tX, k * tY); 
+    const x0 = -tX / s, y0 = -tY / s, x1 = x0 + v.clientWidth / s, y1 = y0 + v.clientHeight / s, seen = g => g.b[0] < x1 && g.b[2] > x0 && g.b[1] < y1 && g.b[3] > y0;
+    const line = (l, c, w) => { x.strokeStyle = c; x.lineWidth = w / s; for (const g of l) if (seen(g)) x.stroke(g.p); };
+    x.imageSmoothingEnabled = true; if (relief) x.drawImage(relief, RX, RY, RW * 2, RH * 2);
+    x.lineJoin = x.lineCap = 'round';
+    if (land) { x.fillStyle = UNMAPPED; for (const g of land.water) if (seen(g)) x.fill(g.p, 'evenodd'); if (s > .3) line(land.streams, UNMAPPED, 2); }
+    x.imageSmoothingEnabled = s < 2; x.drawImage(o, 0, 0);
+    if (land) { const z = Math.min(1.6, Math.max(.6, s)); if (s > .4) line(land.local, '#b5a595', 1.1 * z); line(land.mid, '#fff', 3.6 * z); line(land.major, '#fff', 5 * z); line(land.mid, '#6b8086', 1.7 * z); line(land.major, '#33545c', 2.8 * z); }
+    x.lineCap = 'butt'; x.setTransform(k, 0, 0, k, 0, 0);
     const P = g => [g[0] * s + tX, g[1] * s + tY];
     if (trail.length > 1) { x.beginPath(); trail.forEach((g, i) => i ? x.lineTo(...P(g)) : x.moveTo(...P(g))); x.lineWidth = 5; x.strokeStyle = '#fff'; x.stroke(); x.lineWidth = 2; x.strokeStyle = '#12333c'; x.stroke(); }
-    x.font = '500 16px "Familjen Grotesk",system-ui,sans-serif'; x.lineJoin = 'round';
-    for (const [a, b, t] of labs) { const w = x.measureText(t).width; let [X, Y] = P([a, b]); X += 8; const over = X + w + 4 - v.clientWidth; if (over > 0) X -= over < 40 ? over : w + 22; x.lineWidth = 4; x.strokeStyle = '#fff'; x.strokeText(t, X, Y); x.fillStyle = '#12333c'; x.fillText(t, X, Y); }
+    x.lineJoin = 'round'; const taken = [];
+    for (const [a, b, t, r] of land?.labels ?? []) {
+      if (s < SHOW[r]) continue; let [X, Y] = P([a, b]); if (X < -80 || Y < -10 || X > v.clientWidth + 80 || Y > v.clientHeight + 10) continue;
+      x.font = (r < 2 ? '700 ' : '500 ') + (r < 3 ? 15 : 14) + 'px "Familjen Grotesk",system-ui,sans-serif'; const w = x.measureText(t).width;
+      X = r ? X - w / 2 : X + 8; if (!r) { const over = X + w + 4 - v.clientWidth; if (over > 0) X -= over < 40 ? over : w + 22; }
+      const q = [X - 6, Y - 16, X + w + 6, Y + 8]; if (taken.some(c => c[0] < q[2] && c[2] > q[0] && c[1] < q[3] && c[3] > q[1])) continue; taken.push(q);
+      x.lineWidth = 4; x.strokeStyle = '#fff'; x.strokeText(t, X, Y); x.fillStyle = r > 2 ? '#33545c' : '#12333c'; x.fillText(t, X, Y);
+    }
     for (const n of notes) { const [X, Y] = P(n.g ?? (n.g = toGrid(n.lat, n.lon))); x.beginPath(); if (n.type === 'hazard') { x.moveTo(X, Y - 11); x.lineTo(X + 11, Y + 9); x.lineTo(X - 11, Y + 9); x.closePath(); x.fillStyle = '#a4523a'; } else { x.arc(X, Y, 6, 0, 7); x.fillStyle = '#12333c'; } x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); x.fill(); }
     if (pin) { const [X, Y] = P(pin); x.beginPath(); x.arc(X, Y, 9, 0, 7); x.lineWidth = 5; x.strokeStyle = '#12333c'; x.stroke(); x.lineWidth = 2.5; x.strokeStyle = '#fff'; x.stroke(); }
     if (fix) {
@@ -188,5 +223,9 @@ $('exp').onclick = async () => {
 let sure = 0; $('del').onclick = async e => { if (Date.now() - sure > 5000) { sure = Date.now(); e.target.textContent = 'Tap again to delete'; setTimeout(() => e.target.textContent = 'Delete all', 5000); return; } sure = 0; await tx('track', 'readwrite', a => a.clear()); await tx('notes', 'readwrite', a => a.clear()); notes = []; trail = []; e.target.textContent = 'Delete all'; count(); draw(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { awake(); getLevelIfOld(); } });
 addEventListener('online', getLevelIfOld); setInterval(getLevelIfOld, HOUR / 4); setInterval(() => { if (watch != null && fix && Date.now() - fix.t > 15000) { fix = null; ahead = null; status(); draw(); } }, 5000);
-paint(); load().catch(e => { console.error(e); say('Map didn’t load', 'Close the app and open it again with a signal.'); }); readAll().catch(() => { }); getLevelIfOld(); document.fonts?.ready.then(draw);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+paint(); load().catch(e => { console.error(e); say('Map didn’t load', 'Close the app and open it again with a signal.'); }); loadLand().catch(e => console.warn(e)); readAll().catch(() => { }); getLevelIfOld(); document.fonts?.ready.then(draw);
+if ('serviceWorker' in navigator) {
+  const had = navigator.serviceWorker.controller; // after an update, reload once, but never while under way
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && watch == null && !document.querySelector('dialog[open]')) location.reload(); });
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+}
